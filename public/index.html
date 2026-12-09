@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AHMED X MD · Auto Pairing Bot</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="container">
+  <h1>🤖 AHMED X MD · Auto Pairing Bot</h1>
+  <p class="subtitle">Server-side automation — keeps running even when this page is closed.</p>
+
+  <div class="status-card stopped" id="statusCard">
+    <div class="status-indicator" id="statusIndicator"></div>
+    <div class="status-text" id="statusText">Loading…</div>
+  </div>
+
+  <div class="stats-grid">
+    <div class="stat">
+      <div class="stat-value" id="sentCount">0</div>
+      <div class="stat-label">Requests Sent</div>
+    </div>
+    <div class="stat">
+      <div class="stat-value" id="failCount">0</div>
+      <div class="stat-label">Failed</div>
+    </div>
+    <div class="stat">
+      <div class="stat-value small" id="lastUpdate">—</div>
+      <div class="stat-label">Last Cycle</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button class="btn btn-start" id="startBtn" onclick="startBot()">▶ START</button>
+    <button class="btn btn-stop"  id="stopBtn"  onclick="stopBot()">⏹ STOP</button>
+  </div>
+
+  <div class="last-msg">
+    <span class="label">Last Event:</span>
+    <span id="lastMessage">—</span>
+  </div>
+
+  <div class="logs-section">
+    <h2>Live Activity Log</h2>
+    <div class="logs" id="logs"><div class="log-entry">Waiting for data…</div></div>
+  </div>
+
+  <div class="footer">
+    <p>The bot runs inside the server process. Closing this tab does <strong>not</strong> stop it. Only the STOP button stops it.</p>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
