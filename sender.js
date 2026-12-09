@@ -3,21 +3,23 @@ const axios = require('axios');
 const GAS_ENDPOINT = process.env.GAS_ENDPOINT;
 
 function generateRandomNumber() {
-  // Generates a random Pakistani number in international format (e.g., 923001234567)
-  // 92 + 10 random digits starting with 3 (e.g., 300, 312, 345)
-  const prefix = '92';
-  const randomPart = Math.floor(3000000000 + Math.random() * 500000000); 
-  return prefix + randomPart;
+  // Generates local part starting with 3 (e.g., 3001234567)
+  const localNumber = '3' + Math.floor(100000000 + Math.random() * 900000000);
+  return {
+    countryCode: '92',
+    localNumber: localNumber,
+    fullNumber: '92' + localNumber
+  };
 }
 
-async function sendRequest(number, code) {
+async function sendRequest(fullNumber, code) {
   if (!GAS_ENDPOINT) {
     console.error('[Sender] ❌ GAS_ENDPOINT not set');
     return false;
   }
   try {
     const res = await axios.post(GAS_ENDPOINT, {
-      number,
+      number: fullNumber,
       message: `Your AHMED X pairing code: ${code}`
     }, {
       headers: { 'Content-Type': 'application/json' },
@@ -26,7 +28,7 @@ async function sendRequest(number, code) {
     console.log('[Sender] Response:', res.data);
     return true;
   } catch (error) {
-    console.error(`[Sender] ❌ Error for ${number}:`, error.message);
+    console.error(`[Sender] ❌ Error for ${fullNumber}:`, error.message);
     return false;
   }
 }
