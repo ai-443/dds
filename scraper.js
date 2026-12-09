@@ -1,55 +1,91 @@
 const axios = require('axios');
+const cheerio = require('cheerio');
 
-// The API URL might be wrong. Please read the instructions below.
-const PAIR_API_URL       = process.env.PAIR_API_URL       || 'https://session.ahmedxmd.com/pair';
-const PAIR_NUMBER_FIELD  = process.env.PAIR_NUMBER_FIELD  || 'number';
-const PAIR_CODE_PATH     = process.env.PAIR_CODE_PATH     || 'code';
+const SITE_URL = 'https://session.ahmedxmd.com';
 
-function getByPath(obj, path) {
-  return path.split('.').reduce((o, p) => (o && typeof o === 'object' && p in o) ? o[p] : undefined, obj);
-}
-
-async function scrapePairingCode(number) {
+async function scrapePairingCode(phoneData) {
   try {
-    console.log(`[Scraper] POST ${PAIR_API_URL} for ${number}`);
-    
-    // Some sites expect "phone" instead of "number". We use what is in the .env
-    const payload = { [PAIR_NUMBER_FIELD]: number };
+    // 1. SCRAPE THE HTML FIRST
+    console.log(`[Scraper] Fetching HTML from ${SITE_URL} to find form fields...`);
+    const htmlResponse = await axios.get(SITE_URL, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      },
+      timeout: 15000
+    });
 
-    const response = await axios.post(PAIR_API_URL, payload, {
+    const $ = cheerio.load(htmlResponse.data);
+    
+    // Try to find the form action and input names from the HTML
+    let apiUrl = SITE_URL + '/pair'; // Default fallback
+    let ccField = 'countryCode';     // Default fallback
+    let numField = 'number';         // Default fallback
+
+    // Look for the form in the HTML
+    const form = $('form');
+    if (form.length > 0) {
+      const action = form.attr('action');
+      if (action && action !== '#') apiUrl = action.startsWith('http') ? action : SITE_URL + action;
+      
+      // Look for input fields
+      form.find('input').each((i, el) => {
+        const name = $(el).attr('name');
+        const type = $(el).attr('type');
+        // If it's a phone/number input, or has 'code' in the name
+        if (name && (name.toLowerCase().includes('code') || name.toLowerCase().includes('cc'))) {
+          ccField = name;
+        } else if (name && (name.toLowerCase().includes('number') || name.toLowerCase().includes('phone') || type === 'tel')) {
+          numField = name;
+        }
+      });
+    }
+
+    console.log(`[Scraper] Found API URL: ${apiUrl}`);
+    console.log(`[Scraper] Found Country Code Field: ${ccField}`);
+    console.log(`[Scraper] Found Phone Number Field: ${numField}`);
+
+    // 2. SEND THE REQUEST WITH SEPARATED DATA
+    const payload = {
+      [ccField]: phoneData.countryCode,
+      [numField]: phoneData.localNumber
+    };
+
+    console.log(`[Scraper] Sending POST to ${apiUrl} with payload:`, JSON.stringify(payload));
+
+    const response = await axios.post(apiUrl, payload, {
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Origin': 'https://session.ahmedxmd.com',
-        'Referer': 'https://session.ahmedxmd.com/'
+        'Origin': SITE_URL,
+        'Referer': SITE_URL + '/'
       },
       timeout: 20000
     });
 
     const data = response.data;
-    // THIS WILL PRINT IN RENDER LOGS SO WE CAN SEE WHAT THE SERVER SAID
-    console.log(`[Scraper] Server Response:`, JSON.stringify(data)); 
+    console.log(`[Scraper] 🟢 Server Response:`, JSON.stringify(data));
 
-    let code = getByPath(data, PAIR_CODE_PATH);
-
+    // 3. EXTRACT THE CODE FROM THE RESPONSE
+    let code = data.code || data.pairingCode || (data.data && data.data.code);
+    
     if (!code) {
+      // Fallback regex if we don't know the exact JSON structure
       const text = typeof data === 'string' ? data : JSON.stringify(data);
       const match = text.match(/\b[A-Z0-9]{8}\b/);
       if (match) code = match[0];
     }
 
     if (code) {
-      console.log(`[Scraper] ✅ Code: ${code}`);
+      console.log(`[Scraper] ✅ Found Code: ${code}`);
       return String(code);
     }
     
-    console.log(`[Scraper] ⚠️ No code found. Response was:`, data);
     return null;
   } catch (error) {
     console.error(`[Scraper] ❌ Error: ${error.message}`);
     if (error.response) {
-      console.error(`[Scraper] Status ${error.response.status}:`, error.response.data);
+      console.error(`[Scraper] Status ${error.response.status}:`, JSON.stringify(error.response.data));
     }
     return null;
   }
