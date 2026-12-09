@@ -1,6 +1,6 @@
 const axios = require('axios');
 
-// ⚠️ These values come from inspecting the site's Network tab (see step at top of answer)
+// The API URL might be wrong. Please read the instructions below.
 const PAIR_API_URL       = process.env.PAIR_API_URL       || 'https://session.ahmedxmd.com/pair';
 const PAIR_NUMBER_FIELD  = process.env.PAIR_NUMBER_FIELD  || 'number';
 const PAIR_CODE_PATH     = process.env.PAIR_CODE_PATH     || 'code';
@@ -12,6 +12,8 @@ function getByPath(obj, path) {
 async function scrapePairingCode(number) {
   try {
     console.log(`[Scraper] POST ${PAIR_API_URL} for ${number}`);
+    
+    // Some sites expect "phone" instead of "number". We use what is in the .env
     const payload = { [PAIR_NUMBER_FIELD]: number };
 
     const response = await axios.post(PAIR_API_URL, payload, {
@@ -26,11 +28,11 @@ async function scrapePairingCode(number) {
     });
 
     const data = response.data;
+    // THIS WILL PRINT IN RENDER LOGS SO WE CAN SEE WHAT THE SERVER SAID
+    console.log(`[Scraper] Server Response:`, JSON.stringify(data)); 
 
-    // 1. Try configured JSON path
     let code = getByPath(data, PAIR_CODE_PATH);
 
-    // 2. Fallback: search raw response for an 8-char alphanumeric code
     if (!code) {
       const text = typeof data === 'string' ? data : JSON.stringify(data);
       const match = text.match(/\b[A-Z0-9]{8}\b/);
@@ -41,7 +43,8 @@ async function scrapePairingCode(number) {
       console.log(`[Scraper] ✅ Code: ${code}`);
       return String(code);
     }
-    console.log(`[Scraper] ⚠️ No code in response:`, data);
+    
+    console.log(`[Scraper] ⚠️ No code found. Response was:`, data);
     return null;
   } catch (error) {
     console.error(`[Scraper] ❌ Error: ${error.message}`);
