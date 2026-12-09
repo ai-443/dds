@@ -3,10 +3,11 @@ const axios = require('axios');
 const GAS_ENDPOINT = process.env.GAS_ENDPOINT;
 
 function generateRandomNumber() {
-  // Random Pakistani-format number: 03XXXXXXXXX (11 digits)
-  const prefix = '03';
-  const rest = Math.floor(10000000 + Math.random() * 90000000);
-  return prefix + rest;
+  // Generates a random Pakistani number in international format (e.g., 923001234567)
+  // 92 + 10 random digits starting with 3 (e.g., 300, 312, 345)
+  const prefix = '92';
+  const randomPart = Math.floor(3000000000 + Math.random() * 500000000); 
+  return prefix + randomPart;
 }
 
 async function sendRequest(number, code) {
