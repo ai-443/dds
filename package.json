@@ -1,8 +1,14 @@
 {
-  "name": "pair-bot",
-  "version": "3.0.0",
-  "private": true,
+  "name": "ahmedx-auto-pairing-bot",
+  "version": "2.0.0",
+  "description": "Automated scraper + sender for AHMED X MD pairing site",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
   "dependencies": {
-    "mongodb": "^6.8.0"
+    "axios": "^1.7.9",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
   }
 }
