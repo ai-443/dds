@@ -26,9 +26,22 @@
       <div class="stat-label">Failed</div>
     </div>
     <div class="stat">
+      <div class="stat-value" id="workersCount">—</div>
+      <div class="stat-label">Workers</div>
+    </div>
+    <div class="stat">
       <div class="stat-value small" id="lastUpdate">—</div>
       <div class="stat-label">Last Cycle</div>
     </div>
+  </div>
+
+  <div class="workers-section">
+    <label for="workerInput" class="workers-label">⚙️ Workers (1–500)</label>
+    <div class="workers-input-row">
+      <input type="range" id="workerRange" min="1" max="500" value="100" step="1">
+      <input type="number" id="workerInput" min="1" max="500" value="100">
+    </div>
+    <div class="workers-hint">More workers = higher speed. Locked while running.</div>
   </div>
 
   <div class="controls">
@@ -47,7 +60,7 @@
   </div>
 
   <div class="footer">
-    <p>The bot runs inside the server process. Closing this tab does <strong>not</strong> stop it. Only the STOP button stops it.</p>
+    <p>Bot runs inside the server process. State persists in MongoDB — closing this tab does <strong>not</strong> stop it.</p>
   </div>
 </div>
 <script src="app.js"></script>
