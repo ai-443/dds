@@ -2,16 +2,15 @@ const axios = require('axios');
 const { getRandomProxy } = require('./proxy-manager');
 
 const PAIR_API = 'https://ahmedxmd.com/api/pair/start';
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function getPairingCode(phoneNumber) {
-    let lastError = null;
+    // Try up to 5 different proxies for ONE request
+    const maxAttempts = 5;
     
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const proxy = getRandomProxy();
+        
         try {
-            // Get a random proxy for this specific request
-            const proxy = getRandomProxy();
-
             const config = {
                 headers: {
                     'Content-Type': 'application/json',
@@ -21,10 +20,9 @@ async function getPairingCode(phoneNumber) {
                     'Origin': 'https://ahmedxmd.com',
                     'Referer': 'https://ahmedxmd.com/'
                 },
-                timeout: 15000 // 15 seconds timeout (proxies can be slow)
+                timeout: 10000 // 10 seconds timeout per proxy
             };
 
-            // If we have a proxy, use it
             if (proxy) {
                 config.proxy = proxy;
             }
@@ -47,25 +45,23 @@ async function getPairingCode(phoneNumber) {
             }
 
         } catch (error) {
-            lastError = error;
             const status = error.response?.status;
-            const errorCode = error.code; // e.g., ECONNREFUSED, ETIMEDOUT
+            const errorCode = error.code;
 
-            // If rate-limited by the real site, wait 8 seconds and try with a new proxy
-            if ((status === 403 || status === 429) && attempt === 1) {
-                await sleep(8000);
-                continue;
-            }
-            
-            // If the proxy itself is dead (Connection refused / Timeout)
-            if (errorCode === 'ECONNREFUSED' || errorCode === 'ETIMEDOUT') {
-                return { success: false, message: `Proxy Dead (${errorCode})` };
+            // If it's a proxy error or Cloudflare block (403/429), DON'T STOP.
+            // Just log it quietly and loop to the next attempt with a new proxy.
+            if (errorCode === 'ECONNREFUSED' || errorCode === 'ETIMEDOUT' || status === 403 || status === 429) {
+                // We don't log every single proxy failure to avoid spam
+                continue; 
             }
 
+            // If it's a real error from the site (like 500), return it
             return { success: false, message: `HTTP ${status || 'Error'}: ${error.message}` };
         }
     }
-    return { success: false, message: lastError?.message || 'Failed after retries' };
+
+    // If we tried 5 proxies and ALL of them failed
+    return { success: false, message: '5 Proxies Failed' };
 }
 
 module.exports = { getPairingCode };
