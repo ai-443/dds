@@ -3,66 +3,195 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>AHMED X MD · Auto Pairing Bot</title>
+<title>AHMED X MD · Auto Pairing Engine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="container">
-  <h1>🤖 AHMED X MD · Auto Pairing Bot</h1>
-  <p class="subtitle">Server-side automation — keeps running even when this page is closed.</p>
+<div class="bg-orbs"><span></span><span></span><span></span></div>
 
-  <div class="status-card stopped" id="statusCard">
-    <div class="status-indicator" id="statusIndicator"></div>
-    <div class="status-text" id="statusText">Loading…</div>
-  </div>
+<div class="app">
 
-  <div class="stats-grid">
-    <div class="stat">
-      <div class="stat-value" id="sentCount">0</div>
-      <div class="stat-label">Requests Sent</div>
+  <header class="header">
+    <div class="logo-mark">🤖</div>
+    <div class="header-text">
+      <h1>AHMED X MD</h1>
+      <p>Auto Pairing Engine · v4</p>
     </div>
-    <div class="stat">
-      <div class="stat-value" id="failCount">0</div>
-      <div class="stat-label">Failed</div>
+    <div class="header-badge" id="headerBadge">●</div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="main">
+      <span class="tab-icon">🚀</span> Main Bot
+    </button>
+    <button class="tab-btn" data-tab="saved">
+      <span class="tab-icon">🛡️</span> Saved Proxies
+    </button>
+    <div class="tab-indicator"></div>
+  </nav>
+
+  <!-- ================= MAIN BOT ================= -->
+  <section class="tab-panel active" id="tab-main">
+
+    <div class="status-hero" id="mainStatusCard">
+      <div class="status-dot"></div>
+      <div class="status-info">
+        <div class="status-title" id="mainStatusText">Loading…</div>
+        <div class="status-sub" id="mainStatusSub">Worker pool · random proxies</div>
+      </div>
     </div>
-    <div class="stat">
-      <div class="stat-value" id="workersCount">—</div>
-      <div class="stat-label">Workers</div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-icon">📤</div>
+        <div class="stat-value" id="sentCount">0</div>
+        <div class="stat-label">Requests Sent</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">⚠️</div>
+        <div class="stat-value" id="failCount">0</div>
+        <div class="stat-label">Failed</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">⚙️</div>
+        <div class="stat-value" id="workersCount">—</div>
+        <div class="stat-label">Workers</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">⏱️</div>
+        <div class="stat-value small" id="lastUpdate">—</div>
+        <div class="stat-label">Last Cycle</div>
+      </div>
     </div>
-    <div class="stat">
-      <div class="stat-value small" id="lastUpdate">—</div>
-      <div class="stat-label">Last Cycle</div>
+
+    <div class="card">
+      <label class="field-label">Workers (1 – 500)</label>
+      <div class="slider-row">
+        <input type="range" id="mainWorkerRange" min="1" max="500" value="100">
+        <input type="number" id="mainWorkerInput" min="1" max="500" value="100">
+      </div>
+      <div class="hint">More workers = higher speed. Locked while running.</div>
     </div>
-  </div>
 
-  <div class="workers-section">
-    <label for="workerInput" class="workers-label">⚙️ Workers (1–500)</label>
-    <div class="workers-input-row">
-      <input type="range" id="workerRange" min="1" max="500" value="100" step="1">
-      <input type="number" id="workerInput" min="1" max="500" value="100">
+    <div class="controls">
+      <button class="btn btn-primary" id="mainStartBtn" onclick="startMain()">
+        <span>▶</span> START
+      </button>
+      <button class="btn btn-danger" id="mainStopBtn" onclick="stopMain()">
+        <span>⏹</span> STOP
+      </button>
     </div>
-    <div class="workers-hint">More workers = higher speed. Locked while running.</div>
-  </div>
 
-  <div class="controls">
-    <button class="btn btn-start" id="startBtn" onclick="startBot()">▶ START</button>
-    <button class="btn btn-stop"  id="stopBtn"  onclick="stopBot()">⏹ STOP</button>
-  </div>
+    <div class="card last-event">
+      <div class="last-label">Last Event</div>
+      <div class="last-value" id="mainLastMessage">—</div>
+    </div>
 
-  <div class="last-msg">
-    <span class="label">Last Event:</span>
-    <span id="lastMessage">—</span>
-  </div>
+    <div class="card">
+      <div class="card-head">
+        <h3>Live Activity</h3>
+        <span class="badge" id="logCount">0</span>
+      </div>
+      <div class="logs" id="mainLogs">
+        <div class="log-empty">Waiting for data…</div>
+      </div>
+    </div>
+  </section>
 
-  <div class="logs-section">
-    <h2>Live Activity Log</h2>
-    <div class="logs" id="logs"><div class="log-entry">Waiting for data…</div></div>
-  </div>
+  <!-- ================= SAVED PROXIES ================= -->
+  <section class="tab-panel" id="tab-saved">
 
-  <div class="footer">
-    <p>Bot runs inside the server process. State persists in MongoDB — closing this tab does <strong>not</strong> stop it.</p>
-  </div>
+    <div class="status-hero saved" id="savedStatusCard">
+      <div class="status-dot"></div>
+      <div class="status-info">
+        <div class="status-title" id="savedStatusText">Loading…</div>
+        <div class="status-sub" id="savedStatusSub">Saved proxies · rate-limited 2 req / 5 min</div>
+      </div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-icon">📚</div>
+        <div class="stat-value" id="savedTotal">0</div>
+        <div class="stat-label">Saved Proxies</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">🟢</div>
+        <div class="stat-value success" id="savedAvailable">0</div>
+        <div class="stat-label">Available Now</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">🕓</div>
+        <div class="stat-value warning" id="savedCooling">0</div>
+        <div class="stat-label">Cooling Down</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">📤</div>
+        <div class="stat-value" id="savedSent">0</div>
+        <div class="stat-label">Requests Sent</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <label class="field-label">Workers (1 – 500)</label>
+      <div class="slider-row">
+        <input type="range" id="savedWorkerRange" min="1" max="500" value="200">
+        <input type="number" id="savedWorkerInput" min="1" max="500" value="200">
+      </div>
+      <div class="hint">Uses ONLY saved working proxies. Each proxy sends 2 requests then cools 5 min.</div>
+    </div>
+
+    <div class="controls">
+      <button class="btn btn-saved" id="savedStartBtn" onclick="startSaved()">
+        <span>▶</span> START SAVED BOT
+      </button>
+      <button class="btn btn-danger" id="savedStopBtn" onclick="stopSaved()">
+        <span>⏹</span> STOP
+      </button>
+    </div>
+
+    <div class="card last-event">
+      <div class="last-label">Last Saved Event</div>
+      <div class="last-value" id="savedLastMessage">—</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>Saved Proxy Table</h3>
+        <div class="card-head-actions">
+          <span class="badge" id="tableCount">0</span>
+          <button class="mini-btn" onclick="refreshSavedTable()">⟳ Refresh</button>
+          <button class="mini-btn danger" onclick="clearSaved()">🧹 Clear</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="proxy-table">
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Proxy</th>
+              <th>Requests</th>
+              <th>Success</th>
+              <th>Fail</th>
+              <th>Last Used</th>
+            </tr>
+          </thead>
+          <tbody id="savedTableBody">
+            <tr><td colspan="6" class="table-empty">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    State persists in MongoDB. Closing this tab does <strong>not</strong> stop the bots.
+  </footer>
 </div>
+
 <script src="app.js"></script>
 </body>
 </html>
