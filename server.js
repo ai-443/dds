@@ -57,21 +57,13 @@ function saveState() {
       STATE_FILE,
       JSON.stringify(
         {
-          running: state.running,
-          workers: state.workers,
-          sentCount: state.sentCount,
-          failCount: state.failCount,
-          lastMessage: state.lastMessage,
-          lastUpdate: state.lastUpdate,
-          savedRunning: state.savedRunning,
-          savedWorkers: state.savedWorkers,
-          savedSentCount: state.savedSentCount,
-          savedFailCount: state.savedFailCount,
-          savedLastMessage: state.savedLastMessage,
-          savedLastUpdate: state.savedLastUpdate,
-        },
-        null,
-        2
+          running: state.running, workers: state.workers,
+          sentCount: state.sentCount, failCount: state.failCount,
+          lastMessage: state.lastMessage, lastUpdate: state.lastUpdate,
+          savedRunning: state.savedRunning, savedWorkers: state.savedWorkers,
+          savedSentCount: state.savedSentCount, savedFailCount: state.savedFailCount,
+          savedLastMessage: state.savedLastMessage, savedLastUpdate: state.savedLastUpdate,
+        }, null, 2
       )
     );
   } catch {}
@@ -88,11 +80,9 @@ function addLog(msg) {
 async function sendToGAS(number, code, tag = '') {
   if (!GAS_ENDPOINT || GAS_ENDPOINT === 'YOUR_GAS_URL_HERE') return;
   try {
-    await axios.post(
-      GAS_ENDPOINT,
+    await axios.post(GAS_ENDPOINT,
       { number, message: `${tag}Your AHMED X pairing code: ${code}` },
-      { timeout: 10000 }
-    );
+      { timeout: 10000 });
   } catch {}
 }
 
@@ -101,8 +91,18 @@ function randomPkNumber() {
   return '92' + local;
 }
 
+/* ---------- helpers ---------- */
+function withTimeout(promise, ms, label = 'op') {
+  return Promise.race([
+    promise,
+    new Promise((_, rej) =>
+      setTimeout(() => rej(new Error(`${label} timed out after ${ms}ms`)), ms)
+    ),
+  ]);
+}
+
 /* ============================================================
-   MAIN BOT (uses proxy-manager random pool)
+   MAIN BOT
    ============================================================ */
 async function mainWorkerLoop(workerId) {
   while (state.running) {
@@ -147,24 +147,20 @@ function stopMainLoop() {
 }
 
 /* ============================================================
-   SAVED-PROXY BOT (uses only saved proxies)
+   SAVED-PROXY BOT
    ============================================================ */
 async function savedWorkerLoop(workerId) {
   while (state.savedRunning) {
     const proxy = savedProxyManager.getAndReserveProxy();
-
     if (!proxy) {
-      // No proxy ready — wait briefly (jitter to avoid thundering herd)
       const nextMs = savedProxyManager.getNextAvailableMs();
       const wait = Math.min(3000, Math.max(500, nextMs || 800));
       await sleep(wait + Math.random() * 400);
       continue;
     }
-
     const number = randomPkNumber();
     try {
       const result = await getPairingCodeViaSavedProxy(number, proxy);
-
       if (result.success) {
         state.savedSentCount++;
         state.savedLastMessage = `🎉 SAVED CODE: ${result.code}`;
@@ -175,7 +171,6 @@ async function savedWorkerLoop(workerId) {
         state.savedFailCount++;
         state.savedLastMessage = `❌ ${result.message}`;
         if (result.status === 429) {
-          // Target rate-limited this IP — long cooldown
           savedProxyManager.markFail(proxy);
           savedProxyManager.extendCooldown(proxy, 30 * 60 * 1000);
         } else {
@@ -217,14 +212,13 @@ setInterval(() => { if (state.running || state.savedRunning) saveState(); }, 500
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-/* MAIN endpoints */
+app.get('/health', (req, res) => res.json({ ok: true, ts: Date.now() }));
+
 app.post('/api/start', (req, res) => {
   const requested = req.body?.workers ?? state.workers;
   res.json(startMainLoop(requested));
 });
 app.post('/api/stop', (req, res) => res.json(stopMainLoop()));
-
-/* SAVED endpoints */
 app.post('/api/saved/start', (req, res) => {
   const requested = req.body?.workers ?? state.savedWorkers;
   res.json(startSavedLoop(requested));
@@ -234,12 +228,9 @@ app.post('/api/saved/stop', (req, res) => res.json(stopSavedLoop()));
 app.get('/api/saved/status', (req, res) => {
   const s = savedProxyManager.getStats();
   res.json({
-    running: state.savedRunning,
-    workers: state.savedWorkers,
-    sentCount: state.savedSentCount,
-    failCount: state.savedFailCount,
-    lastMessage: state.savedLastMessage,
-    lastUpdate: state.savedLastUpdate,
+    running: state.savedRunning, workers: state.savedWorkers,
+    sentCount: state.savedSentCount, failCount: state.savedFailCount,
+    lastMessage: state.savedLastMessage, lastUpdate: state.savedLastUpdate,
     stats: s,
   });
 });
@@ -254,30 +245,63 @@ app.get('/api/saved/list', (req, res) => {
 
 app.post('/api/saved/clear', async (req, res) => {
   if (state.savedRunning) return res.json({ ok: false, error: 'Stop saved bot first' });
-  await savedProxyManager.clear();
+  try { await withTimeout(savedProxyManager.clear(), 8000, 'clear'); }
+  catch {}
   addLog('🧹 Saved proxies cleared');
   res.json({ ok: true });
 });
 
 app.get('/api/status', (req, res) => {
   res.json({
-    running: state.running,
-    workers: state.workers,
-    sentCount: state.sentCount,
-    failCount: state.failCount,
-    lastMessage: state.lastMessage,
-    lastUpdate: state.lastUpdate,
+    running: state.running, workers: state.workers,
+    sentCount: state.sentCount, failCount: state.failCount,
+    lastMessage: state.lastMessage, lastUpdate: state.lastUpdate,
     logs: state.logs.slice(0, 60),
   });
 });
 
-/* ---------- boot ---------- */
-(async () => {
-  loadStateFromFile();
-  await connectDB();
-  await savedProxyManager.init();
+/* ============================================================
+   🚀 LISTEN FIRST — guarantees the port is open
+   ============================================================ */
+const server = app.listen(PORT, '0.0.0.0', () => {
+  console.log(`✅ Server listening on 0.0.0.0:${PORT}`);
+});
+server.on('error', (err) => {
+  console.error('❌ Server listen error:', err);
+});
+process.on('uncaughtException', (e) => console.error('[Fatal]', e));
+process.on('unhandledRejection', (e) => console.error('[Unhandled]', e));
 
-  const dbState = await loadStateFromDB();
+/* ============================================================
+   Async init — NOT blocking listen
+   ============================================================ */
+(async () => {
+  console.log('[Init] starting...');
+  loadStateFromFile();
+  console.log('[Init] file state loaded');
+
+  let connected = false;
+  try {
+    connected = await withTimeout(connectDB(), 15000, 'connectDB');
+    console.log(`[Init] mongo connected: ${connected}`);
+  } catch (e) {
+    console.error('[Init] DB connect:', e.message);
+  }
+
+  try {
+    await withTimeout(savedProxyManager.init(), 10000, 'savedProxyManager.init');
+    console.log('[Init] saved proxy manager ready');
+  } catch (e) {
+    console.error('[Init] saved proxy init:', e.message);
+  }
+
+  let dbState = null;
+  try {
+    dbState = await withTimeout(loadStateFromDB(), 8000, 'loadStateFromDB');
+  } catch (e) {
+    console.error('[Init] loadState:', e.message);
+  }
+
   if (dbState) {
     state.running = !!dbState.running;
     state.workers = dbState.workers || state.workers;
@@ -285,20 +309,16 @@ app.get('/api/status', (req, res) => {
     state.failCount = dbState.failCount ?? state.failCount;
     state.lastMessage = dbState.lastMessage || state.lastMessage;
     state.lastUpdate = dbState.lastUpdate || state.lastUpdate;
-
     state.savedRunning = !!dbState.savedRunning;
     state.savedWorkers = dbState.savedWorkers || state.savedWorkers;
     state.savedSentCount = dbState.savedSentCount ?? state.savedSentCount;
     state.savedFailCount = dbState.savedFailCount ?? state.savedFailCount;
     state.savedLastMessage = dbState.savedLastMessage || state.savedLastMessage;
     state.savedLastUpdate = dbState.savedLastUpdate || state.savedLastUpdate;
-
     addLog(
       `[System] Loaded from MongoDB — main=${state.running}/${state.workers}w saved=${state.savedRunning}/${state.savedWorkers}w`
     );
   }
-
-  app.listen(PORT, () => console.log(`✅ Server running on port ${PORT}`));
 
   if (state.running) {
     const w = state.workers;
@@ -312,4 +332,6 @@ app.get('/api/status', (req, res) => {
     addLog(`[System] Auto-resuming SAVED bot (${w} workers)...`);
     startSavedLoop(w);
   }
-})();
+
+  console.log('[Init] ✅ boot complete');
+})().catch((e) => console.error('[Init] fatal:', e));
