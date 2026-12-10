@@ -1,71 +1,123 @@
 const axios = require('axios');
-const { getRandomProxy } = require('./proxy-manager');
+const {
+  getRandomProxy,
+  markSuccess,
+  markDead,
+  acquireSlot,
+  releaseSlot,
+} = require('./proxy-manager');
 
 const PAIR_API = 'https://ahmedxmd.com/api/pair/start';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function getPairingCode(phoneNumber) {
-    let lastError = null;
-    
-    for (let attempt = 1; attempt <= 2; attempt++) {
-        try {
-            // Get a random proxy for this specific request
-            const proxy = getRandomProxy();
+  const maxAttempts = 3;
+  let lastError = null;
 
-            const config = {
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json, text/plain, */*',
-                    'Accept-Language': 'en-US,en;q=0.9',
-                    'User-Agent': 'Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-                    'Origin': 'https://ahmedxmd.com',
-                    'Referer': 'https://ahmedxmd.com/'
-                },
-                timeout: 15000 // 15 seconds timeout (proxies can be slow)
-            };
-
-            // If we have a proxy, use it
-            if (proxy) {
-                config.proxy = proxy;
-            }
-
-            const response = await axios.post(PAIR_API, {
-                number: phoneNumber,
-                mode: "code"
-            }, config);
-            
-            const data = response.data || {};
-            
-            if (data.state === 'code' && data.code) {
-                return { success: true, code: data.code, message: 'Code generated' };
-            } else if (data.state === 'already_connected') {
-                return { success: false, message: 'Number already connected' };
-            } else if (data.state === 'no_host') {
-                return { success: false, message: 'All servers busy' };
-            } else {
-                return { success: false, message: data.error || 'Unknown error' };
-            }
-
-        } catch (error) {
-            lastError = error;
-            const status = error.response?.status;
-            const errorCode = error.code; // e.g., ECONNREFUSED, ETIMEDOUT
-
-            // If rate-limited by the real site, wait 8 seconds and try with a new proxy
-            if ((status === 403 || status === 429) && attempt === 1) {
-                await sleep(8000);
-                continue;
-            }
-            
-            // If the proxy itself is dead (Connection refused / Timeout)
-            if (errorCode === 'ECONNREFUSED' || errorCode === 'ETIMEDOUT') {
-                return { success: false, message: `Proxy Dead (${errorCode})` };
-            }
-
-            return { success: false, message: `HTTP ${status || 'Error'}: ${error.message}` };
-        }
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const proxy = getRandomProxy();
+    if (!proxy) {
+      await sleep(3000);   // koi healthy proxy free nahi, thora wait
+      lastError = new Error('No proxy available');
+      continue;
     }
-    return { success: false, message: lastError?.message || 'Failed after retries' };
+
+    const config = {
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/plain, */*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+        Origin: 'https://ahmedxmd.com',
+        Referer: 'https://ahmedxmd.com/',
+      },
+      timeout: 15000,
+      proxy: { host: proxy.host, port: proxy.port, protocol: 'http' },
+    };
+
+    try {
+      await acquireSlot();
+      const response = await axios.post(
+        PAIR_API,
+        { number: phoneNumber, mode: 'code' },
+        config
+      );
+      releaseSlot();
+      markSuccess(proxy);
+
+      const data = response.data || {};
+      if (data.state === 'code' && data.code) {
+        return { success: true, code: data.code, message: 'Code generated' };
+      }
+      if (data.state === 'already_connected')
+        return { success: false, message: 'Number already connected' };
+      if (data.state === 'no_host')
+        return { success: false, message: 'All servers busy' };
+      return { success: false, message: data.error || 'Unknown error' };
+    } catch (error) {
+      releaseSlot();
+      lastError = error;
+      const status = error.response?.status;
+      const code = error.code;
+
+      // 🧹 Dead proxy → foran hatao, agla try
+      const deadProxy =
+        code === 'ECONNREFUSED' ||
+        code === 'ETIMEDOUT' ||
+        code === 'ECONNRESET' ||
+        code === 'ENOTFOUND' ||
+        code === 'EAI_AGAIN' ||
+        code === 'ECONNABORTED' ||
+        status === 407 ||
+        status === 502 ||
+        status === 503;
+
+      if (deadProxy) {
+        markDead(proxy);
+        continue;
+      }
+
+      // ⏳ Rate limit → backoff + new proxy
+      if ((status === 403 || status === 429) && attempt < maxAttempts) {
+        await sleep(8000);
+        continue;
+      }
+
+      markSuccess(proxy);
+      return { success: false, message: `HTTP ${status || 'Error'}: ${error.message}` };
+    }
+  }
+  return { success: false, message: lastError?.message || 'Failed after retries' };
 }
 
-module.exports = { getPairingCode };
+// ✅ worker pool — 1 million numbers parallel
+async function runWorkers(numbers, concurrency, onResult) {
+  let index = 0;
+  let done = 0;
+  const total = numbers.length;
+  const started = Date.now();
+
+  const worker = async () => {
+    while (index < total) {
+      const phoneNumber = numbers[index++];
+      const result = await getPairingCode(phoneNumber);
+      done++;
+      if (onResult) onResult(phoneNumber, result, done, total);
+
+      if (done % 200 === 0) {
+        const secs = (Date.now() - started) / 1000;
+        const rate = done / secs;
+        const s = require('./proxy-manager').stats();
+        console.log(
+          `[Progress] ${done}/${total} | ${rate.toFixed(2)}/s | ` +
+          `healthy=${s.healthy} exhausted=${s.exhausted} pool=${s.total}`
+        );
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, worker));
+}
+
+module.exports = { getPairingCode, runWorkers };
