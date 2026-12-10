@@ -17,7 +17,7 @@ async function getPairingCode(phoneNumber) {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const proxy = getRandomProxy();
     if (!proxy) {
-      await sleep(3000);   // koi healthy proxy free nahi, thora wait
+      await sleep(3000);
       lastError = new Error('No proxy available');
       continue;
     }
@@ -47,9 +47,8 @@ async function getPairingCode(phoneNumber) {
       markSuccess(proxy);
 
       const data = response.data || {};
-      if (data.state === 'code' && data.code) {
+      if (data.state === 'code' && data.code)
         return { success: true, code: data.code, message: 'Code generated' };
-      }
       if (data.state === 'already_connected')
         return { success: false, message: 'Number already connected' };
       if (data.state === 'no_host')
@@ -61,7 +60,6 @@ async function getPairingCode(phoneNumber) {
       const status = error.response?.status;
       const code = error.code;
 
-      // 🧹 Dead proxy → foran hatao, agla try
       const deadProxy =
         code === 'ECONNREFUSED' ||
         code === 'ETIMEDOUT' ||
@@ -78,7 +76,6 @@ async function getPairingCode(phoneNumber) {
         continue;
       }
 
-      // ⏳ Rate limit → backoff + new proxy
       if ((status === 403 || status === 429) && attempt < maxAttempts) {
         await sleep(8000);
         continue;
@@ -91,33 +88,4 @@ async function getPairingCode(phoneNumber) {
   return { success: false, message: lastError?.message || 'Failed after retries' };
 }
 
-// ✅ worker pool — 1 million numbers parallel
-async function runWorkers(numbers, concurrency, onResult) {
-  let index = 0;
-  let done = 0;
-  const total = numbers.length;
-  const started = Date.now();
-
-  const worker = async () => {
-    while (index < total) {
-      const phoneNumber = numbers[index++];
-      const result = await getPairingCode(phoneNumber);
-      done++;
-      if (onResult) onResult(phoneNumber, result, done, total);
-
-      if (done % 200 === 0) {
-        const secs = (Date.now() - started) / 1000;
-        const rate = done / secs;
-        const s = require('./proxy-manager').stats();
-        console.log(
-          `[Progress] ${done}/${total} | ${rate.toFixed(2)}/s | ` +
-          `healthy=${s.healthy} exhausted=${s.exhausted} pool=${s.total}`
-        );
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: concurrency }, worker));
-}
-
-module.exports = { getPairingCode, runWorkers };
+module.exports = { getPairingCode };
