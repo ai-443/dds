@@ -1,7 +1,7 @@
 {
   "name": "ahmedx-auto-pairing-bot",
-  "version": "3.0.0",
-  "description": "Automated scraper + sender for AHMED X MD pairing site",
+  "version": "4.0.0",
+  "description": "Automated scraper + sender for AHMED X MD pairing site (workers + MongoDB)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
@@ -10,6 +10,7 @@
     "axios": "^1.7.9",
     "cheerio": "^1.0.0",
     "dotenv": "^16.4.7",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "mongoose": "^8.9.2"
   }
 }
