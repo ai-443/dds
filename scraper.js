@@ -1,73 +1,17 @@
 const axios = require('axios');
+const { getRandomProxy } = require('./proxy-manager');
 
-// ==========================================
-// 1. PROXY MANAGER LOGIC (Merged inside)
-// ==========================================
-let proxyList = [];
-
-async function fetchProxies() {
-    try {
-        console.log('[Proxy] Fetching fresh proxy lists...');
-        const urls = [
-            'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt',
-            'https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all'
-        ];
-
-        let newProxies = [];
-        for (const url of urls) {
-            try {
-                const res = await axios.get(url, { timeout: 10000 });
-                const lines = res.data.split('\n');
-                for (let line of lines) {
-                    line = line.trim();
-                    if (line && line.includes(':')) {
-                        const [host, port] = line.split(':');
-                        newProxies.push({ host, port: parseInt(port) });
-                    }
-                }
-            } catch (e) {}
-        }
-
-        // Remove duplicates
-        const uniqueProxies = [];
-        const seen = new Set();
-        for (const p of newProxies) {
-            const key = `${p.host}:${p.port}`;
-            if (!seen.has(key)) {
-                seen.add(key);
-                uniqueProxies.push(p);
-            }
-        }
-
-        proxyList = uniqueProxies;
-        console.log(`[Proxy] ✅ Loaded ${proxyList.length} unique proxies successfully.`);
-    } catch (e) {
-        console.error(`[Proxy] ❌ Failed to fetch proxies: ${e.message}`);
-    }
-}
-
-// Fetch immediately on startup, then every 5 minutes
-fetchProxies();
-setInterval(fetchProxies, 5 * 60 * 1000);
-
-function getRandomProxy() {
-    if (proxyList.length === 0) return null;
-    const randomIndex = Math.floor(Math.random() * proxyList.length);
-    return proxyList[randomIndex];
-}
-
-// ==========================================
-// 2. PAIRING LOGIC
-// ==========================================
 const PAIR_API = 'https://ahmedxmd.com/api/pair/start';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function getPairingCode(phoneNumber) {
-    const maxAttempts = 5; // Try up to 5 different proxies
+    let lastError = null;
     
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const proxy = getRandomProxy();
-        
+    for (let attempt = 1; attempt <= 2; attempt++) {
         try {
+            // Get a random proxy for this specific request
+            const proxy = getRandomProxy();
+
             const config = {
                 headers: {
                     'Content-Type': 'application/json',
@@ -77,9 +21,10 @@ async function getPairingCode(phoneNumber) {
                     'Origin': 'https://ahmedxmd.com',
                     'Referer': 'https://ahmedxmd.com/'
                 },
-                timeout: 10000 // 10 seconds timeout
+                timeout: 15000 // 15 seconds timeout (proxies can be slow)
             };
 
+            // If we have a proxy, use it
             if (proxy) {
                 config.proxy = proxy;
             }
@@ -102,18 +47,25 @@ async function getPairingCode(phoneNumber) {
             }
 
         } catch (error) {
+            lastError = error;
             const status = error.response?.status;
-            const errorCode = error.code;
+            const errorCode = error.code; // e.g., ECONNREFUSED, ETIMEDOUT
 
-            // If the proxy is dead or blocked by Cloudflare, try the next one
-            if (errorCode === 'ECONNREFUSED' || errorCode === 'ETIMEDOUT' || status === 403 || status === 429) {
-                continue; 
+            // If rate-limited by the real site, wait 8 seconds and try with a new proxy
+            if ((status === 403 || status === 429) && attempt === 1) {
+                await sleep(8000);
+                continue;
+            }
+            
+            // If the proxy itself is dead (Connection refused / Timeout)
+            if (errorCode === 'ECONNREFUSED' || errorCode === 'ETIMEDOUT') {
+                return { success: false, message: `Proxy Dead (${errorCode})` };
             }
 
             return { success: false, message: `HTTP ${status || 'Error'}: ${error.message}` };
         }
     }
-    return { success: false, message: '5 Proxies Failed' };
+    return { success: false, message: lastError?.message || 'Failed after retries' };
 }
 
 module.exports = { getPairingCode };
