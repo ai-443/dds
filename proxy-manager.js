@@ -1,205 +1,166 @@
-const {
-  saveProxyToDB,
-  getAllSavedProxies,
-  updateSavedProxyInDB,
-  deleteSavedProxyFromDB,
-  clearAllSavedProxiesFromDB,
-} = require('./db');
+const axios = require('axios');
 
-const COOLDOWN_MS = 5 * 60 * 1000;       // 5 minutes
-const MAX_REQUESTS_PER_WINDOW = 2;       // 2 requests per proxy per window
-const MAX_CONSECUTIVE_FAILS = 10;        // auto-remove after this many fails
+const PROXY_SOURCES = [
+  'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt',
+  'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt',
+  'https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt',
+  'https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt',
+  'https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/http.txt',
+  'https://raw.githubusercontent.com/mmpx12/proxy-list/master/http.txt',
+  'https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt',
+  'https://raw.githubusercontent.com/zloi-user/hideip.me/main/http.txt',
+];
 
-class SavedProxyManager {
-  constructor() {
-    this.proxies = new Map(); // id -> {...}
-    this.persistQueue = new Map();
-    this.flushTimer = null;
-    this._loaded = false;
-  }
+const HEALTH_CHECK_URL = 'https://httpbin.org/ip';
+const HEALTH_CHECK_TIMEOUT = 7000;
+const MAX_REQUESTS_PER_PROXY = 25;
+const MAX_CONCURRENT_CHECKS = 150;
+const MAX_CONCURRENT_REQUESTS = 400;
 
-  async init() {
-    if (this._loaded) return;
-    this._loaded = true;
-    const rows = await getAllSavedProxies();
-    for (const p of rows) {
-      this.proxies.set(p._id, {
-        id: p._id,
-        host: p.host,
-        port: p.port,
-        requestsInWindow: p.requestsInWindow || 0,
-        cooldownUntil: p.cooldownUntil ? new Date(p.cooldownUntil).getTime() : null,
-        lastUsed: p.lastUsed ? new Date(p.lastUsed).getTime() : null,
-        totalRequests: p.totalRequests || 0,
-        successCount: p.successCount || 0,
-        failCount: p.failCount || 0,
-        consecutiveFails: p.consecutiveFails || 0,
-      });
+const proxies = new Map();
+let checking = false;
+let inFlight = 0;
+
+async function fetchFromSource(url) {
+  try {
+    const res = await axios.get(url, { timeout: 15000 });
+    const out = [];
+    for (let line of String(res.data).split('\n')) {
+      line = line.trim();
+      if (!line || line.startsWith('#')) continue;
+      const parts = line.split(':');
+      if (parts.length < 2) continue;
+      const host = parts[0];
+      const port = parseInt(parts[1], 10);
+      if (host && port > 0 && port < 65536) out.push({ host, port });
     }
-    console.log(`[SavedProxy] Loaded ${this.proxies.size} saved proxies from MongoDB`);
-  }
-
-  async addProxy(host, port) {
-    const id = `${host}:${port}`;
-    if (this.proxies.has(id)) return false;
-    const p = {
-      id,
-      host,
-      port,
-      requestsInWindow: 0,
-      cooldownUntil: null,
-      lastUsed: null,
-      totalRequests: 0,
-      successCount: 0,
-      failCount: 0,
-      consecutiveFails: 0,
-    };
-    this.proxies.set(id, p);
-    await saveProxyToDB(host, port);
-    return true;
-  }
-
-  /**
-   * Reserve a proxy atomically (single-threaded event loop → safe).
-   * Returns {host, port, id} or null if none available.
-   */
-  getAndReserveProxy() {
-    const now = Date.now();
-    for (const p of this.proxies.values()) {
-      if (p.cooldownUntil && p.cooldownUntil > now) continue;
-      if (p.requestsInWindow >= MAX_REQUESTS_PER_WINDOW) continue;
-
-      // Reserve
-      p.requestsInWindow++;
-      p.totalRequests++;
-      p.lastUsed = now;
-      if (p.requestsInWindow >= MAX_REQUESTS_PER_WINDOW) {
-        p.cooldownUntil = now + COOLDOWN_MS;
-        p.requestsInWindow = 0;
-      }
-      this._schedulePersist(p);
-      return { host: p.host, port: p.port, id: p.id };
-    }
-    return null;
-  }
-
-  markSuccess(proxy) {
-    const p = this.proxies.get(proxy.id);
-    if (!p) return;
-    p.successCount++;
-    p.consecutiveFails = 0;
-    this._schedulePersist(p);
-  }
-
-  markFail(proxy) {
-    const p = this.proxies.get(proxy.id);
-    if (!p) return;
-    p.failCount++;
-    p.consecutiveFails = (p.consecutiveFails || 0) + 1;
-    if (p.consecutiveFails >= MAX_CONSECUTIVE_FAILS) {
-      this.proxies.delete(p.id);
-      deleteSavedProxyFromDB(p.id).catch(() => {});
-    } else {
-      this._schedulePersist(p);
-    }
-  }
-
-  extendCooldown(proxy, ms) {
-    const p = this.proxies.get(proxy.id);
-    if (!p) return;
-    p.cooldownUntil = Date.now() + ms;
-    this._schedulePersist(p);
-  }
-
-  _schedulePersist(p) {
-    this.persistQueue.set(p.id, p);
-    if (!this.flushTimer) {
-      this.flushTimer = setTimeout(() => this._flush(), 1000);
-    }
-  }
-
-  async _flush() {
-    const queue = Array.from(this.persistQueue.values());
-    this.persistQueue.clear();
-    this.flushTimer = null;
-    for (const p of queue) {
-      await updateSavedProxyInDB(p.id, {
-        requestsInWindow: p.requestsInWindow,
-        cooldownUntil: p.cooldownUntil ? new Date(p.cooldownUntil) : null,
-        lastUsed: p.lastUsed ? new Date(p.lastUsed) : null,
-        totalRequests: p.totalRequests,
-        successCount: p.successCount,
-        failCount: p.failCount,
-        consecutiveFails: p.consecutiveFails,
-      });
-    }
-  }
-
-  getStats() {
-    const now = Date.now();
-    let available = 0, cooling = 0, totalSuccess = 0, totalRequests = 0;
-    for (const p of this.proxies.values()) {
-      totalRequests += p.totalRequests;
-      totalSuccess += p.successCount;
-      if (p.cooldownUntil && p.cooldownUntil > now) cooling++;
-      else available++;
-    }
-    return {
-      total: this.proxies.size,
-      available,
-      cooling,
-      totalRequests,
-      totalSuccess,
-    };
-  }
-
-  getProxyList(limit = 200, offset = 0) {
-    const now = Date.now();
-    const arr = Array.from(this.proxies.values());
-    arr.sort((a, b) => {
-      const aCool = a.cooldownUntil && a.cooldownUntil > now ? 1 : 0;
-      const bCool = b.cooldownUntil && b.cooldownUntil > now ? 1 : 0;
-      if (aCool !== bCool) return aCool - bCool; // available first
-      return (b.lastUsed || 0) - (a.lastUsed || 0);
-    });
-    return arr.slice(offset, offset + limit).map((p) => ({
-      id: p.id,
-      host: p.host,
-      port: p.port,
-      status: p.cooldownUntil && p.cooldownUntil > now ? 'cooldown' : 'available',
-      cooldownRemaining:
-        p.cooldownUntil && p.cooldownUntil > now
-          ? Math.ceil((p.cooldownUntil - now) / 1000)
-          : 0,
-      totalRequests: p.totalRequests,
-      successCount: p.successCount,
-      failCount: p.failCount,
-      lastUsed: p.lastUsed,
-    }));
-  }
-
-  getNextAvailableMs() {
-    const now = Date.now();
-    let min = Infinity;
-    for (const p of this.proxies.values()) {
-      if (p.cooldownUntil && p.cooldownUntil > now && p.cooldownUntil < min) {
-        min = p.cooldownUntil;
-      }
-    }
-    return min === Infinity ? 0 : Math.max(0, min - now);
-  }
-
-  async clear() {
-    this.proxies.clear();
-    this.persistQueue.clear();
-    await clearAllSavedProxiesFromDB();
+    return out;
+  } catch (e) {
+    console.error(`[Proxy] source failed ${url}: ${e.message}`);
+    return [];
   }
 }
 
-const savedProxyManager = new SavedProxyManager();
+async function fetchAllProxies() {
+  console.log('[Proxy] fetching from all sources...');
+  const results = await Promise.allSettled(PROXY_SOURCES.map(fetchFromSource));
+  const seen = new Set();
+  let added = 0;
+  for (const r of results) {
+    if (r.status !== 'fulfilled') continue;
+    for (const p of r.value) {
+      const key = `${p.host}:${p.port}`;
+      if (seen.has(key) || proxies.has(key)) continue;
+      seen.add(key);
+      proxies.set(key, {
+        host: p.host,
+        port: p.port,
+        failures: 0,
+        successes: 0,
+        requestCount: 0,
+        healthy: null,
+      });
+      added++;
+    }
+  }
+  console.log(`[Proxy] +${added} new. Total pool: ${proxies.size}`);
+}
+
+async function checkProxy(proxy) {
+  try {
+    await axios.get(HEALTH_CHECK_URL, {
+      proxy: { host: proxy.host, port: proxy.port, protocol: 'http' },
+      timeout: HEALTH_CHECK_TIMEOUT,
+    });
+    proxy.healthy = true;
+    proxy.failures = 0;
+    return true;
+  } catch {
+    proxy.healthy = false;
+    proxy.failures++;
+    return false;
+  }
+}
+
+async function validateAllProxies() {
+  if (checking) return;
+  checking = true;
+  const all = Array.from(proxies.values());
+  console.log(`[Proxy] validating ${all.length} proxies...`);
+  let i = 0;
+  const runner = async () => {
+    while (i < all.length) {
+      const p = all[i++];
+      const ok = await checkProxy(p);
+      if (!ok) proxies.delete(`${p.host}:${p.port}`);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(MAX_CONCURRENT_CHECKS, all.length) }, runner)
+  );
+  const healthy = Array.from(proxies.values()).filter((p) => p.healthy).length;
+  console.log(`[Proxy] validation done. healthy=${healthy} / ${all.length}`);
+  checking = false;
+}
+
+function getRandomProxy() {
+  let best = null;
+  for (const p of proxies.values()) {
+    if (!p.healthy) continue;
+    if (p.requestCount >= MAX_REQUESTS_PER_PROXY) continue;
+    if (!best || p.requestCount < best.requestCount) best = p;
+  }
+  return best;
+}
+
+function markSuccess(proxy) {
+  if (!proxy) return;
+  const p = proxies.get(`${proxy.host}:${proxy.port}`);
+  if (!p) return;
+  p.successes++;
+  p.requestCount++;
+  p.failures = 0;
+}
+
+function markDead(proxy) {
+  if (!proxy) return;
+  proxies.delete(`${proxy.host}:${proxy.port}`);
+}
+
+function stats() {
+  let healthy = 0, exhausted = 0;
+  for (const p of proxies.values()) {
+    if (!p.healthy) continue;
+    if (p.requestCount >= MAX_REQUESTS_PER_PROXY) exhausted++;
+    else healthy++;
+  }
+  return { total: proxies.size, healthy, exhausted };
+}
+
+async function acquireSlot() {
+  while (inFlight >= MAX_CONCURRENT_REQUESTS) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  inFlight++;
+}
+function releaseSlot() { inFlight--; }
+
+async function initProxies() {
+  await fetchAllProxies();
+  await validateAllProxies();
+  setInterval(() => fetchAllProxies().catch(() => {}), 10 * 60 * 1000);
+  setInterval(() => validateAllProxies().catch(() => {}), 5 * 60 * 1000);
+}
+
+initProxies().catch(() => {});
 
 module.exports = {
-  savedProxyManager,
-  COOLDOWN_MS,
-  MAX_REQUESTS_PER_WINDOW,
+  getRandomProxy,
+  markSuccess,
+  markDead,
+  stats,
+  acquireSlot,
+  releaseSlot,
+  MAX_REQUESTS_PER_PROXY,
+  MAX_CONCURRENT_REQUESTS,
 };
