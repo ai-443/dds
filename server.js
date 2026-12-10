@@ -9,7 +9,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const STATE_DIR = process.env.STATE_DIR || '/data';
 const STATE_FILE = path.join(STATE_DIR, 'state.json');
-const GAS_ENDPOINT = process.env.GAS_ENDPOINT; // Your Google Apps Script URL
+const GAS_ENDPOINT = process.env.GAS_ENDPOINT;
 
 try { fs.mkdirSync(STATE_DIR, { recursive: true }); } catch (e) {}
 
@@ -39,7 +39,6 @@ function addLog(msg) {
   console.log(msg);
 }
 
-// Optional: Send to Google Apps Script
 async function sendToGAS(number, code) {
   if (!GAS_ENDPOINT || GAS_ENDPOINT === 'YOUR_GAS_URL_HERE') return;
   try {
@@ -47,9 +46,7 @@ async function sendToGAS(number, code) {
       number: number,
       message: `Your AHMED X pairing code: ${code}`
     }, { timeout: 10000 });
-  } catch (e) {
-    // Ignore GAS errors to not spam logs
-  }
+  } catch (e) {}
 }
 
 let loopHandle = null;
@@ -57,7 +54,6 @@ let loopHandle = null;
 async function runSingleRequest() {
   if (!state.running) return;
   
-  // Generate random 92 number
   const local = '3' + Math.floor(100000000 + Math.random() * 900000000);
   const number = '92' + local;
   
@@ -66,17 +62,14 @@ async function runSingleRequest() {
   if (result.success) {
     state.sentCount++;
     state.lastMessage = `🎉 NEW CODE: ${result.code}`;
-    // 🔥 THIS IS THE LIVE LOG YOU ASKED FOR
     addLog(`✅ SUCCESS for ${number} | 🎯 CODE: ${result.code}`);
-    
-    // Send to GAS in background
     sendToGAS(number, result.code);
   } else {
     state.failCount++;
     state.lastMessage = `❌ ${result.message}`;
     
-    // Only log failures occasionally to avoid spam
-    if (state.failCount % 5 === 0) {
+    // Log occasionally to show what's failing
+    if (state.failCount % 20 === 0) {
       addLog(`❌ Failed for ${number}: ${result.message}`);
     }
   }
@@ -87,9 +80,9 @@ function startLoop() {
   if (loopHandle) return;
   state.running = true;
   saveState();
-  addLog('▶ HIGH-SPEED BOT STARTED (Direct API Mode)');
+  addLog('▶ HIGH-SPEED BOT STARTED (With Proxies)');
   
-  // 40 requests per second (200 req per 5s)
+  // 10 requests every 250ms = 40 req/sec
   loopHandle = setInterval(() => {
     for (let i = 0; i < 10; i++) {
       runSingleRequest();
@@ -104,7 +97,6 @@ function stopLoop() {
   addLog('⏹ BOT STOPPED');
 }
 
-// Save state periodically
 setInterval(() => { if (state.running) saveState(); }, 5000);
 
 app.use(express.json());
@@ -120,6 +112,6 @@ app.get('/api/status', (req, res) => {
 });
 
 loadState();
-if (state.running) { addLog('[System] Resuming from previous state...'); startLoop(); }
+if (state.running) { addLog('[System] Resuming...'); startLoop(); }
 
 app.listen(PORT, () => console.log(`✅ Server running on port ${PORT}`));
