@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { getRandomProxy } = require('./proxy-manager');
 
 const PAIR_API = 'https://ahmedxmd.com/api/pair/start';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -6,13 +7,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function getPairingCode(phoneNumber) {
     let lastError = null;
     
-    // Try up to 2 times if we hit a rate limit
     for (let attempt = 1; attempt <= 2; attempt++) {
         try {
-            const response = await axios.post(PAIR_API, {
-                number: phoneNumber,
-                mode: "code"
-            }, {
+            // Get a random proxy for this specific request
+            const proxy = getRandomProxy();
+
+            const config = {
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json, text/plain, */*',
@@ -21,14 +21,23 @@ async function getPairingCode(phoneNumber) {
                     'Origin': 'https://ahmedxmd.com',
                     'Referer': 'https://ahmedxmd.com/'
                 },
-                timeout: 40000
-            });
+                timeout: 15000 // 15 seconds timeout (proxies can be slow)
+            };
+
+            // If we have a proxy, use it
+            if (proxy) {
+                config.proxy = proxy;
+            }
+
+            const response = await axios.post(PAIR_API, {
+                number: phoneNumber,
+                mode: "code"
+            }, config);
             
             const data = response.data || {};
             
-            // Check the exact states from your file
             if (data.state === 'code' && data.code) {
-                return { success: true, code: data.code, message: 'Code generated successfully' };
+                return { success: true, code: data.code, message: 'Code generated' };
             } else if (data.state === 'already_connected') {
                 return { success: false, message: 'Number already connected' };
             } else if (data.state === 'no_host') {
@@ -40,12 +49,19 @@ async function getPairingCode(phoneNumber) {
         } catch (error) {
             lastError = error;
             const status = error.response?.status;
-            
-            // If rate limited, wait 8 seconds and try ONE more time
+            const errorCode = error.code; // e.g., ECONNREFUSED, ETIMEDOUT
+
+            // If rate-limited by the real site, wait 8 seconds and try with a new proxy
             if ((status === 403 || status === 429) && attempt === 1) {
                 await sleep(8000);
                 continue;
             }
+            
+            // If the proxy itself is dead (Connection refused / Timeout)
+            if (errorCode === 'ECONNREFUSED' || errorCode === 'ETIMEDOUT') {
+                return { success: false, message: `Proxy Dead (${errorCode})` };
+            }
+
             return { success: false, message: `HTTP ${status || 'Error'}: ${error.message}` };
         }
     }
