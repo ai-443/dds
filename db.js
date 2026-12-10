@@ -9,7 +9,11 @@ async function connectDB() {
     return false;
   }
   try {
-    await mongoose.connect(uri, { serverSelectionTimeoutMS: 12000 });
+    await mongoose.connect(uri, {
+      serverSelectionTimeoutMS: 12000,
+      socketTimeoutMS: 15000,
+      connectTimeoutMS: 12000,
+    });
     isConnected = true;
     console.log('[DB] ✅ MongoDB connected');
     return true;
@@ -45,8 +49,9 @@ const State = mongoose.models.State || mongoose.model('State', StateSchema);
 async function loadStateFromDB() {
   if (!isConnected) return null;
   try {
-    return await State.findById('global').lean();
-  } catch {
+    return await State.findById('global').maxTimeMS(5000).lean();
+  } catch (e) {
+    console.error('[DB] loadStateFromDB error:', e.message);
     return null;
   }
 }
@@ -72,7 +77,9 @@ async function saveStateToDB(state) {
       },
       { upsert: true }
     );
-  } catch {}
+  } catch (e) {
+    // swallow — file state still works
+  }
 }
 
 /* ---------- Saved proxies ---------- */
@@ -105,14 +112,17 @@ async function saveProxyToDB(host, port) {
       { $setOnInsert: { host, port, savedAt: new Date() } },
       { upsert: true }
     );
-  } catch {}
+  } catch (e) {
+    // silent
+  }
 }
 
 async function getAllSavedProxies() {
   if (!isConnected) return [];
   try {
-    return await SavedProxy.find({}).lean();
-  } catch {
+    return await SavedProxy.find({}).maxTimeMS(5000).lean();
+  } catch (e) {
+    console.error('[DB] getAllSavedProxies error:', e.message);
     return [];
   }
 }
@@ -121,21 +131,27 @@ async function updateSavedProxyInDB(id, updates) {
   if (!isConnected) return;
   try {
     await SavedProxy.updateOne({ _id: id }, { $set: updates });
-  } catch {}
+  } catch (e) {
+    // silent
+  }
 }
 
 async function deleteSavedProxyFromDB(id) {
   if (!isConnected) return;
   try {
     await SavedProxy.deleteOne({ _id: id });
-  } catch {}
+  } catch (e) {
+    // silent
+  }
 }
 
 async function clearAllSavedProxiesFromDB() {
   if (!isConnected) return;
   try {
     await SavedProxy.deleteMany({});
-  } catch {}
+  } catch (e) {
+    // silent
+  }
 }
 
 module.exports = {
