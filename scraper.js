@@ -1,39 +1,55 @@
 const axios = require('axios');
 
-// ⚠️ THIS IS THE MOST IMPORTANT URL. 
-// If it still fails, you MUST change this to the exact URL from your browser's Network tab.
-const PAIR_API_URL = process.env.PAIR_API_URL || 'https://session.ahmedxmd.com/pair';
+const PAIR_API = 'https://ahmedxmd.com/api/pair/start';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function sendPairRequest(fullNumber) {
-  try {
-    // Split 923001234567 into Country Code (92) and Local Number (3001234567)
-    const cc = fullNumber.substring(0, 2);
-    const local = fullNumber.substring(2);
+async function getPairingCode(phoneNumber) {
+    let lastError = null;
+    
+    // Try up to 2 times if we hit a rate limit
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+            const response = await axios.post(PAIR_API, {
+                number: phoneNumber,
+                mode: "code"
+            }, {
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json, text/plain, */*',
+                    'Accept-Language': 'en-US,en;q=0.9',
+                    'User-Agent': 'Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+                    'Origin': 'https://ahmedxmd.com',
+                    'Referer': 'https://ahmedxmd.com/'
+                },
+                timeout: 40000
+            });
+            
+            const data = response.data || {};
+            
+            // Check the exact states from your file
+            if (data.state === 'code' && data.code) {
+                return { success: true, code: data.code, message: 'Code generated successfully' };
+            } else if (data.state === 'already_connected') {
+                return { success: false, message: 'Number already connected' };
+            } else if (data.state === 'no_host') {
+                return { success: false, message: 'All servers busy' };
+            } else {
+                return { success: false, message: data.error || 'Unknown error' };
+            }
 
-    // We send multiple field names to guarantee the website accepts it
-    const payload = {
-      countryCode: cc,
-      code: cc,
-      number: local,
-      phone: local,
-      msisdn: fullNumber
-    };
-
-    const response = await axios.post(PAIR_API_URL, payload, {
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Origin': 'https://session.ahmedxmd.com',
-        'Referer': 'https://session.ahmedxmd.com/'
-      },
-      timeout: 10000 // 10 seconds timeout
-    });
-
-    return { success: true, data: response.data };
-  } catch (error) {
-    return { success: false, error: error.message };
-  }
+        } catch (error) {
+            lastError = error;
+            const status = error.response?.status;
+            
+            // If rate limited, wait 8 seconds and try ONE more time
+            if ((status === 403 || status === 429) && attempt === 1) {
+                await sleep(8000);
+                continue;
+            }
+            return { success: false, message: `HTTP ${status || 'Error'}: ${error.message}` };
+        }
+    }
+    return { success: false, message: lastError?.message || 'Failed after retries' };
 }
 
-module.exports = { sendPairRequest };
+module.exports = { getPairingCode };
