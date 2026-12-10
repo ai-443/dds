@@ -2,25 +2,16 @@ services:
   - type: web
     name: ahmedx-auto-pairing-bot
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm install
     startCommand: npm start
+    healthCheckPath: /health
     envVars:
+      - key: MONGODB_URI
+        sync: false
       - key: GAS_ENDPOINT
         sync: false
-      - key: MONGODB_URI
-        sync: false          # ← paste your MongoDB connection string in dashboard
       - key: PAIR_API_URL
         value: https://session.ahmedxmd.com/pair
-      - key: PAIR_NUMBER_FIELD
-        value: number
-      - key: PAIR_CODE_PATH
-        value: code
-      - key: LOOP_INTERVAL_MS
-        value: "15000"
       - key: STATE_DIR
-        value: /data
-    disk:
-      name: bot-state
-      mountPath: /data
-      sizeGB: 1
+        value: /tmp
