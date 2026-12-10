@@ -5,7 +5,7 @@ let isConnected = false;
 async function connectDB() {
   const uri = process.env.MONGODB_URI;
   if (!uri) {
-    console.log('[DB] No MONGODB_URI — using file-only state');
+    console.log('[DB] No MONGODB_URI — file-only state');
     return false;
   }
   try {
@@ -19,6 +19,7 @@ async function connectDB() {
   }
 }
 
+/* ---------- Bot state ---------- */
 const StateSchema = new mongoose.Schema(
   {
     _id: { type: String, default: 'global' },
@@ -28,6 +29,13 @@ const StateSchema = new mongoose.Schema(
     failCount: { type: Number, default: 0 },
     lastMessage: String,
     lastUpdate: String,
+    // Saved-proxy bot state
+    savedRunning: { type: Boolean, default: false },
+    savedWorkers: { type: Number, default: 200 },
+    savedSentCount: { type: Number, default: 0 },
+    savedFailCount: { type: Number, default: 0 },
+    savedLastMessage: String,
+    savedLastUpdate: String,
   },
   { timestamps: true }
 );
@@ -37,9 +45,8 @@ const State = mongoose.models.State || mongoose.model('State', StateSchema);
 async function loadStateFromDB() {
   if (!isConnected) return null;
   try {
-    const doc = await State.findById('global').lean();
-    return doc || null;
-  } catch (e) {
+    return await State.findById('global').lean();
+  } catch {
     return null;
   }
 }
@@ -56,12 +63,88 @@ async function saveStateToDB(state) {
         failCount: state.failCount,
         lastMessage: state.lastMessage,
         lastUpdate: state.lastUpdate,
+        savedRunning: state.savedRunning,
+        savedWorkers: state.savedWorkers,
+        savedSentCount: state.savedSentCount,
+        savedFailCount: state.savedFailCount,
+        savedLastMessage: state.savedLastMessage,
+        savedLastUpdate: state.savedLastUpdate,
       },
       { upsert: true }
     );
-  } catch (e) {
-    // swallow — file state still works
+  } catch {}
+}
+
+/* ---------- Saved proxies ---------- */
+const SavedProxySchema = new mongoose.Schema(
+  {
+    _id: { type: String }, // "host:port"
+    host: { type: String, required: true },
+    port: { type: Number, required: true },
+    requestsInWindow: { type: Number, default: 0 },
+    cooldownUntil: { type: Date, default: null },
+    lastUsed: { type: Date, default: null },
+    totalRequests: { type: Number, default: 0 },
+    successCount: { type: Number, default: 0 },
+    failCount: { type: Number, default: 0 },
+    consecutiveFails: { type: Number, default: 0 },
+    savedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+const SavedProxy =
+  mongoose.models.SavedProxy || mongoose.model('SavedProxy', SavedProxySchema);
+
+async function saveProxyToDB(host, port) {
+  if (!isConnected) return;
+  const id = `${host}:${port}`;
+  try {
+    await SavedProxy.updateOne(
+      { _id: id },
+      { $setOnInsert: { host, port, savedAt: new Date() } },
+      { upsert: true }
+    );
+  } catch {}
+}
+
+async function getAllSavedProxies() {
+  if (!isConnected) return [];
+  try {
+    return await SavedProxy.find({}).lean();
+  } catch {
+    return [];
   }
 }
 
-module.exports = { connectDB, loadStateFromDB, saveStateToDB };
+async function updateSavedProxyInDB(id, updates) {
+  if (!isConnected) return;
+  try {
+    await SavedProxy.updateOne({ _id: id }, { $set: updates });
+  } catch {}
+}
+
+async function deleteSavedProxyFromDB(id) {
+  if (!isConnected) return;
+  try {
+    await SavedProxy.deleteOne({ _id: id });
+  } catch {}
+}
+
+async function clearAllSavedProxiesFromDB() {
+  if (!isConnected) return;
+  try {
+    await SavedProxy.deleteMany({});
+  } catch {}
+}
+
+module.exports = {
+  connectDB,
+  loadStateFromDB,
+  saveStateToDB,
+  saveProxyToDB,
+  getAllSavedProxies,
+  updateSavedProxyInDB,
+  deleteSavedProxyFromDB,
+  clearAllSavedProxiesFromDB,
+};
