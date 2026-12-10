@@ -13,11 +13,10 @@ const PROXY_SOURCES = [
 
 const HEALTH_CHECK_URL = 'https://httpbin.org/ip';
 const HEALTH_CHECK_TIMEOUT = 7000;
-const MAX_REQUESTS_PER_PROXY = 25;    // 20–30 requests per proxy
+const MAX_REQUESTS_PER_PROXY = 25;
 const MAX_CONCURRENT_CHECKS = 150;
 const MAX_CONCURRENT_REQUESTS = 400;
 
-// key = "host:port"
 const proxies = new Map();
 let checking = false;
 let inFlight = 0;
@@ -45,7 +44,6 @@ async function fetchFromSource(url) {
 async function fetchAllProxies() {
   console.log('[Proxy] fetching from all sources...');
   const results = await Promise.allSettled(PROXY_SOURCES.map(fetchFromSource));
-
   const seen = new Set();
   let added = 0;
   for (const r of results) {
@@ -87,28 +85,24 @@ async function checkProxy(proxy) {
 async function validateAllProxies() {
   if (checking) return;
   checking = true;
-
   const all = Array.from(proxies.values());
   console.log(`[Proxy] validating ${all.length} proxies...`);
-
   let i = 0;
   const runner = async () => {
     while (i < all.length) {
       const p = all[i++];
       const ok = await checkProxy(p);
-      if (!ok) proxies.delete(`${p.host}:${p.port}`);   // 🧹 dead proxy hataya
+      if (!ok) proxies.delete(`${p.host}:${p.port}`);
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(MAX_CONCURRENT_CHECKS, all.length) }, runner)
   );
-
   const healthy = Array.from(proxies.values()).filter((p) => p.healthy).length;
   console.log(`[Proxy] validation done. healthy=${healthy} / ${all.length}`);
   checking = false;
 }
 
-// ✅ backward-compatible: scrape.js abhi bhi isse call karega
 function getRandomProxy() {
   let best = null;
   for (const p of proxies.values()) {
@@ -130,7 +124,7 @@ function markSuccess(proxy) {
 
 function markDead(proxy) {
   if (!proxy) return;
-  proxies.delete(`${proxy.host}:${proxy.port}`);   // 🧹 instant removal
+  proxies.delete(`${proxy.host}:${proxy.port}`);
 }
 
 function stats() {
@@ -158,11 +152,10 @@ async function initProxies() {
   setInterval(() => validateAllProxies().catch(() => {}), 5 * 60 * 1000);
 }
 
-// main files start par ek baar chalao
 initProxies().catch(() => {});
 
 module.exports = {
-  getRandomProxy,       // purana interface (scrape.js isse use karta hai)
+  getRandomProxy,
   markSuccess,
   markDead,
   stats,
