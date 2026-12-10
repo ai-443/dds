@@ -1,11 +1,68 @@
 const axios = require('axios');
-const { getRandomProxy } = require('./proxy-manager');
 
+// ==========================================
+// 1. PROXY MANAGER LOGIC (Merged inside)
+// ==========================================
+let proxyList = [];
+
+async function fetchProxies() {
+    try {
+        console.log('[Proxy] Fetching fresh proxy lists...');
+        const urls = [
+            'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt',
+            'https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all'
+        ];
+
+        let newProxies = [];
+        for (const url of urls) {
+            try {
+                const res = await axios.get(url, { timeout: 10000 });
+                const lines = res.data.split('\n');
+                for (let line of lines) {
+                    line = line.trim();
+                    if (line && line.includes(':')) {
+                        const [host, port] = line.split(':');
+                        newProxies.push({ host, port: parseInt(port) });
+                    }
+                }
+            } catch (e) {}
+        }
+
+        // Remove duplicates
+        const uniqueProxies = [];
+        const seen = new Set();
+        for (const p of newProxies) {
+            const key = `${p.host}:${p.port}`;
+            if (!seen.has(key)) {
+                seen.add(key);
+                uniqueProxies.push(p);
+            }
+        }
+
+        proxyList = uniqueProxies;
+        console.log(`[Proxy] ✅ Loaded ${proxyList.length} unique proxies successfully.`);
+    } catch (e) {
+        console.error(`[Proxy] ❌ Failed to fetch proxies: ${e.message}`);
+    }
+}
+
+// Fetch immediately on startup, then every 5 minutes
+fetchProxies();
+setInterval(fetchProxies, 5 * 60 * 1000);
+
+function getRandomProxy() {
+    if (proxyList.length === 0) return null;
+    const randomIndex = Math.floor(Math.random() * proxyList.length);
+    return proxyList[randomIndex];
+}
+
+// ==========================================
+// 2. PAIRING LOGIC
+// ==========================================
 const PAIR_API = 'https://ahmedxmd.com/api/pair/start';
 
 async function getPairingCode(phoneNumber) {
-    // Try up to 5 different proxies for ONE request
-    const maxAttempts = 5;
+    const maxAttempts = 5; // Try up to 5 different proxies
     
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         const proxy = getRandomProxy();
@@ -20,7 +77,7 @@ async function getPairingCode(phoneNumber) {
                     'Origin': 'https://ahmedxmd.com',
                     'Referer': 'https://ahmedxmd.com/'
                 },
-                timeout: 10000 // 10 seconds timeout per proxy
+                timeout: 10000 // 10 seconds timeout
             };
 
             if (proxy) {
@@ -48,19 +105,14 @@ async function getPairingCode(phoneNumber) {
             const status = error.response?.status;
             const errorCode = error.code;
 
-            // If it's a proxy error or Cloudflare block (403/429), DON'T STOP.
-            // Just log it quietly and loop to the next attempt with a new proxy.
+            // If the proxy is dead or blocked by Cloudflare, try the next one
             if (errorCode === 'ECONNREFUSED' || errorCode === 'ETIMEDOUT' || status === 403 || status === 429) {
-                // We don't log every single proxy failure to avoid spam
                 continue; 
             }
 
-            // If it's a real error from the site (like 500), return it
             return { success: false, message: `HTTP ${status || 'Error'}: ${error.message}` };
         }
     }
-
-    // If we tried 5 proxies and ALL of them failed
     return { success: false, message: '5 Proxies Failed' };
 }
 
