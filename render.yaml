@@ -2,12 +2,14 @@ services:
   - type: web
     name: ahmedx-auto-pairing-bot
     runtime: node
-    plan: starter          # required for persistent disk (see notes)
+    plan: starter
     buildCommand: npm install
     startCommand: npm start
     envVars:
       - key: GAS_ENDPOINT
         sync: false
+      - key: MONGODB_URI
+        sync: false          # ← paste your MongoDB connection string in dashboard
       - key: PAIR_API_URL
         value: https://session.ahmedxmd.com/pair
       - key: PAIR_NUMBER_FIELD
